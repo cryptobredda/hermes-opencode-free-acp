@@ -8,8 +8,4 @@ author: cryptobredda
 homepage: https://github.com/cryptobredda/hermes-opencode-free-acp
 license: MIT
 tags: [opencode, acp, model-provider, free-models]
-capabilities:
-  provides_tools: []
-  provides_hooks: []
-  provides_middleware: []
-  requires_env: []
+capabilities: []
