@@ -88,7 +88,7 @@ See [OpenCode's model/privacy notices](https://opencode.ai/v2/docs/console/model
 - ACP output is collected before it is returned. The OpenAI-shaped `stream=True` result is buffered, **not native token-by-token streaming**.
 - Token usage/cost is **unknown** (`usage=None`). Zero counters shown by a frontend are not measured zero usage or billing evidence.
 - Full transcripts are forwarded for each call; there is no persistent ACP session or guaranteed prompt-cache reuse. This adds process and prompt overhead.
-- No reasoning-effort or temperature/output-limit controls are advertised. The CLI/model's own settings apply.
+- DeepSeek V4.1 Flash Free (`low`, `high`, `max`) and Nemotron 3.5 Super VL Free (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`) declare per-model reasoning levels. Only declared levels offered by the active CLI are sent. After setting effort, the CLI must reconfirm the selected free model, Build mode and requested effort before a prompt is sent. Other models, unavailable levels and unconfigured requests use the CLI default. No temperature/output-limit controls are advertised. The CLI/model's own settings apply.
 - Tool calls use a text protocol, not native model function calling. Malformed, incomplete, unadvertised or conflicting calls fail rather than being executed.
 
 ## Verify

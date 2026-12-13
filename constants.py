@@ -17,6 +17,12 @@ FREE_MODELS = (
     "opencode/beam-free",
     "opencode/big-pickle",
 )
+# Per-model select values observed on OpenCode 2.5.1. Re-check the live
+# config options after selecting the model, before sending an effort.
+REASONING_EFFORTS = {
+    "opencode/deepseek-v4.1-flash-free": ("low", "high", "max"),
+    "opencode/nemotron-3.5-super-vl-free": ("none", "minimal", "low", "medium", "high", "xhigh"),
+}
 WORKSPACE = Path(__file__).resolve().parent / "workspace"
 
 
