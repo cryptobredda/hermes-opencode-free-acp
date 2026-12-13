@@ -180,6 +180,10 @@ def parse_tool_calls(text, tools=None, tool_choice=None):
     return calls, "\n".join(part.strip() for part in prose if part.strip())
 
 
+class _PendingNativeCall(RuntimeError):
+    """An initial native tool proposal, never a request for Hermes to execute it."""
+
+
 class OpenCodeFreeClient:
     HERMES_SKIP_TRANSPORT_WRAP = True
     HERMES_SKIP_ASYNC_WRAP = True
@@ -272,7 +276,8 @@ class OpenCodeFreeClient:
                 if isinstance(message, BaseException):
                     raise RuntimeError(str(message)) from message
                 if isinstance(message.get("method"), str):
-                    self._server_message(message, send, text_parts, reasoning_parts)
+                    prompt_session = params.get("sessionId") if method == "session/prompt" else None
+                    self._server_message(message, send, text_parts, reasoning_parts, prompt_session)
                     continue
                 if message.get("id") != rid:
                     continue
@@ -308,13 +313,23 @@ class OpenCodeFreeClient:
                     self.is_closed = True
 
     @staticmethod
-    def _server_message(message, send, text_parts, reasoning_parts):
+    def _server_message(message, send, text_parts, reasoning_parts, prompt_session=None):
         method = message["method"]
         if method == "session/update":
-            update = (message.get("params") or {}).get("update") or {}
+            params = message.get("params") or {}
+            update = params.get("update") or {}
             kind = update.get("sessionUpdate")
             if kind in ("tool_call", "tool_call_update"):
-                raise RuntimeError("OpenCode attempted a native tool; this bridge only permits Hermes-dispatched tools")
+                error = "OpenCode attempted a native tool; this bridge only permits Hermes-dispatched tools"
+                call_id = update.get("toolCallId")
+                if (kind == "tool_call" and update.get("status") == "pending"
+                        and message.get("jsonrpc") == "2.0" and "id" not in message
+                        and "result" not in message and "error" not in message
+                        and isinstance(prompt_session, str) and prompt_session.strip()
+                        and params.get("sessionId") == prompt_session
+                        and isinstance(call_id, str) and call_id.strip()):
+                    raise _PendingNativeCall(error)
+                raise RuntimeError(error)
             sink = {"agent_message_chunk": text_parts, "agent_thought_chunk": reasoning_parts}.get(kind)
             content = update.get("content") or {}
             if sink is not None and isinstance(content, dict) and isinstance(content.get("text"), str):
@@ -334,7 +349,26 @@ class OpenCodeFreeClient:
             offered = set(options(config_option(session, "model")))
             return [model for model in FREE_MODELS if model in offered]
 
-    def _run_prompt(self, prompt, *, model, timeout_seconds):
+    def _run_prompt(self, prompt, *, model, timeout_seconds, allow_correction=False):
+        deadline = time.monotonic() + timeout_seconds
+        try:
+            return self._prompt_once(prompt, model=model, timeout_seconds=timeout_seconds)
+        except _PendingNativeCall:
+            if not allow_correction or self._cancelled.is_set():
+                raise
+        # _session has already shut down the first process. Discard its chunks,
+        # reasoning and native arguments. Reconfirm Build and the same free model.
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("OpenCode ACP timed out before tool correction")
+        reminder = (
+            "\n\nCORRECTION: A previous native call was blocked. Do not call OpenCode functions. "
+            "Request a remote Hermes tool only as a literal <hermes_tool_call> JSON envelope "
+            "as described above, or answer directly if the transcript already suffices."
+        )
+        return self._prompt_once(prompt + reminder, model=model, timeout_seconds=remaining)
+
+    def _prompt_once(self, prompt, *, model, timeout_seconds):
         if model not in FREE_MODELS:
             raise ValueError(f"OpenCode Free refuses an unapproved or paid model: {model!r}")
         with self._session(timeout_seconds) as (session, request):
@@ -359,7 +393,8 @@ class OpenCodeFreeClient:
                                 timeout=None, stream=False, **kwargs):
         model = model or DEFAULT_MODEL
         prompt = render_prompt(messages, tools, tool_choice)
-        text, reasoning = self._run_prompt(prompt, model=model, timeout_seconds=effective_timeout(timeout))
+        text, reasoning = self._run_prompt(prompt, model=model, timeout_seconds=effective_timeout(timeout),
+                                           allow_correction=bool(tools) and tool_choice != "none")
         calls, content = parse_tool_calls(text, tools, tool_choice)
         message = Record(role="assistant", content=content, tool_calls=calls,
                          reasoning=reasoning or None, reasoning_content=reasoning or None, reasoning_details=None)
