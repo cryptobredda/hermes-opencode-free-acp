@@ -11,6 +11,8 @@ for stream in (sys.stdin, sys.stdout):
 
 SCENARIO = sys.argv[1] if len(sys.argv) > 1 else "normal"
 MODEL = "opencode/glm-5.3-flash-free"
+if SCENARIO.startswith("effort-") and SCENARIO != "effort-glm":
+    MODEL = "opencode/deepseek-v4.1-flash-free"
 values = {"mode": "plan", "model": "openai/paid-test-only"}
 child = None
 if SCENARIO == "descendant":
@@ -24,12 +26,28 @@ def send(message):
 
 
 def config():
-    return [
+    choices = [
         {"id": "mode", "category": "mode", "currentValue": values["mode"],
          "options": [{"value": "plan"}] + ([] if SCENARIO == "missing-build" else [{"value": "build"}])},
         {"id": "model", "category": "model", "currentValue": values["model"],
          "options": [{"value": MODEL}, {"value": "openai/paid-test-only"}]},
     ]
+    if SCENARIO.startswith("effort-") and SCENARIO != "effort-missing" and values["model"] == MODEL:
+        levels = ("default", "low", "high", "max", "medium")
+        if SCENARIO == "effort-stale":
+            levels = ("default", "low")
+        choices.append({"id": "variant", "category": "thought_level", "currentValue": values.get("variant", "default"),
+                        "options": [{"value": level} for level in levels]})
+    if "variant" in values:
+        if SCENARIO == "effort-model-drift":
+            choices[1]["currentValue"] = "openai/paid-test-only"
+        elif SCENARIO == "effort-mode-drift":
+            choices[0]["currentValue"] = "plan"
+        elif SCENARIO == "effort-missing-model":
+            choices.pop(1)
+        elif SCENARIO == "effort-missing-mode":
+            choices.pop(0)
+    return choices
 
 
 for line in sys.stdin:
@@ -46,6 +64,8 @@ for line in sys.stdin:
         params = request["params"]
         if SCENARIO != "unconfirmed-model" or params["configId"] != "model":
             values[params["configId"]] = params["value"]
+        if SCENARIO == "effort-unconfirmed":
+            values.pop("variant", None)
         result = {"configOptions": config()}
     elif method == "session/prompt":
         if SCENARIO == "slow":
@@ -67,6 +87,8 @@ for line in sys.stdin:
                 else:
                     assert reply["error"]["code"] == -32601
         text = "FAKE_ACP_OK"
+        if SCENARIO.startswith("effort-"):
+            text = values.get("variant", "default")
         if SCENARIO == "descendant" and child is not None:
             text = "FAKE_CHILD_PID:" + str(child.pid)
         if SCENARIO == "unicode":

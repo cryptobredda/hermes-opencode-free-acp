@@ -165,14 +165,17 @@ class ProtocolTests(unittest.TestCase):
                     self.assertFalse((node.module or "").startswith(("agent.", "hermes_cli.")), (path.name, node.module))
 
 
+DEEPSEEK = "opencode/deepseek-v4.1-flash-free"
+
+
 class StdioTests(unittest.TestCase):
     def use(self, scenario="normal"):
         item = fake(scenario)
         self.addCleanup(item.close)
         return item
 
-    def complete(self, item, **kwargs):
-        return item.chat.completions.create(model=constants.DEFAULT_MODEL,
+    def complete(self, item, *, model=constants.DEFAULT_MODEL, **kwargs):
+        return item.chat.completions.create(model=model,
                                            messages=[{"role": "user", "content": "synthetic offline test"}], timeout=5, **kwargs)
 
     def test_real_stdio_handshake_and_exact_model_selection(self):
@@ -183,6 +186,34 @@ class StdioTests(unittest.TestCase):
 
     def test_model_discovery_filters_paid_models(self):
         self.assertEqual(self.use().list_models(timeout_seconds=5), [constants.DEFAULT_MODEL])
+
+    def test_effort_is_negotiated_after_selecting_the_model(self):
+        for requested, expected in (("max", "max"), ("high", "high"), (None, "default")):
+            with self.subTest(requested=requested):
+                result = self.complete(self.use("effort-options"), model=DEEPSEEK, reasoning_effort=requested)
+                self.assertEqual(result.choices[0].message.content, expected)
+
+    def test_direct_effort_requires_declared_model_and_level_even_if_advertised(self):
+        for scenario, model, level in (("effort-glm", constants.DEFAULT_MODEL, "high"),
+                                       ("effort-options", DEEPSEEK, "medium")):
+            with self.subTest(model=model, level=level):
+                result = self.complete(self.use(scenario), model=model, reasoning_effort=level)
+                self.assertEqual(result.choices[0].message.content, "default")
+
+    def test_missing_or_stale_effort_option_keeps_default(self):
+        for scenario in ("effort-missing", "effort-stale"):
+            with self.subTest(scenario=scenario):
+                result = self.complete(self.use(scenario), model=DEEPSEEK, reasoning_effort="high")
+                self.assertEqual(result.choices[0].message.content, "default")
+
+    def test_unconfirmed_effort_never_sends_prompt(self):
+        with self.assertRaisesRegex(RuntimeError, "did not confirm"):
+            self.complete(self.use("effort-unconfirmed"), model=DEEPSEEK, reasoning_effort="max")
+
+    def test_effort_reply_must_reconfirm_model_and_build(self):
+        for scenario in ("effort-model-drift", "effort-mode-drift", "effort-missing-model", "effort-missing-mode"):
+            with self.subTest(scenario=scenario), self.assertRaisesRegex(RuntimeError, "did not confirm"):
+                self.complete(self.use(scenario), model=DEEPSEEK, reasoning_effort="high")
 
     def test_real_stdio_remote_tool_parsing(self):
         result = self.complete(self.use("tool"), tools=TOOLS)

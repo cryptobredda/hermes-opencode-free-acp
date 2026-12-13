@@ -14,7 +14,7 @@ import time
 from types import SimpleNamespace
 import uuid
 
-from .constants import DEFAULT_MODEL, FREE_MODELS, VERSION, WORKSPACE, opencode_command
+from .constants import DEFAULT_MODEL, FREE_MODELS, REASONING_EFFORTS, VERSION, WORKSPACE, opencode_command
 from .launcher import ProcessTree
 
 BRIDGE_MODE = "build"
@@ -334,7 +334,7 @@ class OpenCodeFreeClient:
             offered = set(options(config_option(session, "model")))
             return [model for model in FREE_MODELS if model in offered]
 
-    def _run_prompt(self, prompt, *, model, timeout_seconds):
+    def _run_prompt(self, prompt, *, model, timeout_seconds, reasoning_effort=None):
         if model not in FREE_MODELS:
             raise ValueError(f"OpenCode Free refuses an unapproved or paid model: {model!r}")
         with self._session(timeout_seconds) as (session, request):
@@ -347,6 +347,19 @@ class OpenCodeFreeClient:
                 result = request("session/set_config_option", {"sessionId": sid, "configId": option["id"], "value": value})
                 if selected_value(result, option["id"]) != value:
                     raise RuntimeError(f"OpenCode did not confirm requested {option['id']}={value!r}; no prompt was sent")
+            # Effort choices are model-specific and may only appear in the reply
+            # to model selection. A missing or stale option leaves the CLI default.
+            if reasoning_effort in REASONING_EFFORTS.get(model, ()):
+                effort = next((item for item in result.get("configOptions") or []
+                               if isinstance(item, dict) and isinstance(item.get("id"), str)
+                               and (item["id"] == "effort" or item.get("category") == "thought_level")
+                               and reasoning_effort in options(item)), None)
+                if effort is not None:
+                    confirmed = request("session/set_config_option", {
+                        "sessionId": sid, "configId": effort["id"], "value": reasoning_effort})
+                    for option, value in ((mode, BRIDGE_MODE), (chosen, model), (effort, reasoning_effort)):
+                        if selected_value(confirmed, option["id"]) != value:
+                            raise RuntimeError(f"OpenCode did not confirm requested {option['id']}={value!r}; no prompt was sent")
             text, reasoning = [], []
             request("session/prompt", {"sessionId": sid, "prompt": [{"type": "text", "text": prompt}]},
                     text_parts=text, reasoning_parts=reasoning)
@@ -356,10 +369,11 @@ class OpenCodeFreeClient:
             return answer, "".join(reasoning)
 
     def _create_chat_completion(self, *, model=None, messages=None, tools=None, tool_choice=None,
-                                timeout=None, stream=False, **kwargs):
+                                timeout=None, stream=False, reasoning_effort=None, **kwargs):
         model = model or DEFAULT_MODEL
         prompt = render_prompt(messages, tools, tool_choice)
-        text, reasoning = self._run_prompt(prompt, model=model, timeout_seconds=effective_timeout(timeout))
+        text, reasoning = self._run_prompt(prompt, model=model, timeout_seconds=effective_timeout(timeout),
+                                           reasoning_effort=reasoning_effort)
         calls, content = parse_tool_calls(text, tools, tool_choice)
         message = Record(role="assistant", content=content, tool_calls=calls,
                          reasoning=reasoning or None, reasoning_content=reasoning or None, reasoning_details=None)

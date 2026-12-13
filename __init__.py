@@ -2,7 +2,7 @@
 from providers import register_provider
 from providers.base import ProviderProfile
 
-from .constants import DEFAULT_MODEL, FREE_MODELS, VERSION, opencode_command
+from .constants import DEFAULT_MODEL, FREE_MODELS, REASONING_EFFORTS, VERSION, opencode_command
 
 
 class OpenCodeFreeProfile(ProviderProfile):
@@ -25,6 +25,16 @@ class OpenCodeFreeProfile(ProviderProfile):
         finally:
             client.close()
 
+    def supported_reasoning_efforts(self, model):
+        return REASONING_EFFORTS.get(model, ())
+
+    def build_api_kwargs_extras(self, *, model=None, reasoning_config=None, **context):
+        if isinstance(reasoning_config, dict):
+            effort = "none" if reasoning_config.get("enabled") is False else reasoning_config.get("effort")
+            if effort in self.supported_reasoning_efforts(model):
+                return {}, {"reasoning_effort": effort}
+        return {}, {}
+
     def get_model_context_length(self, model):
         return 131072 if model in FREE_MODELS else None
 
@@ -46,7 +56,8 @@ profile = OpenCodeFreeProfile(
         "context_window": 131072,
         "supports_tools": True,
         "supports_vision": False,
-        "supports_reasoning": False,
+        "supports_reasoning": model in REASONING_EFFORTS,
+        **({"reasoning_efforts": list(REASONING_EFFORTS[model])} if model in REASONING_EFFORTS else {}),
     } for model in FREE_MODELS},
 )
 register_provider(profile)
