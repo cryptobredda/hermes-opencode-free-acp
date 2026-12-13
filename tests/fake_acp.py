@@ -79,6 +79,12 @@ for line in sys.stdin:
         if text:
             send({"jsonrpc": "2.0", "method": "session/update", "params": {"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}}})
         result = {"stopReason": "end_turn"}
+        if SCENARIO == "usage":
+            result["usage"] = {"inputTokens": 10, "outputTokens": 3, "thoughtTokens": 5,
+                               "cachedReadTokens": 7, "cachedWriteTokens": 2, "totalTokens": 27,
+                               "extra": "PRIVATE_VENDOR_DATA"}
+        if SCENARIO == "bad-usage":
+            result["usage"] = {"inputTokens": True, "outputTokens": 3, "totalTokens": 4}
     else:
         raise AssertionError("Unexpected synthetic request: " + str(method))
     send({"jsonrpc": "2.0", "id": rid, "result": result})
