@@ -2,6 +2,7 @@
 from providers import register_provider
 from providers.base import ProviderProfile
 
+from .acp_client import classify_free_limit
 from .constants import DEFAULT_MODEL, FREE_MODELS, VERSION, opencode_command
 
 
@@ -40,6 +41,8 @@ profile = OpenCodeFreeProfile(
     process_args=("acp",),
     process_command_env_vars=("HERMES_OPENCODE_ACP_COMMAND",),
     supports_health_check=False,
+    # Older Hermes releases do not accept this optional profile field.
+    **({"classify_api_error": classify_free_limit} if hasattr(ProviderProfile, "classify_api_error") else {}),
     fallback_models=FREE_MODELS,
     default_aux_model=DEFAULT_MODEL,
     model_capabilities={model: {

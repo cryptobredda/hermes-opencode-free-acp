@@ -91,6 +91,8 @@ See [OpenCode's model/privacy notices](https://opencode.ai/v2/docs/console/model
 - No reasoning-effort or temperature/output-limit controls are advertised. The CLI/model's own settings apply.
 - Tool calls use a text protocol, not native model function calling. Malformed, incomplete, unadvertised or conflicting calls fail rather than being executed.
 
+A structured `provider.free-limit` (HTTP 429) on `session/prompt` reports a sanitized allowance error and, when supplied, a retry delay. On Hermes versions with provider error classification, this is a non-retryable allowance failure for this turn. Hermes retains control of any configured fallbacks; this plugin adds none. A generic JSON-RPC error is not evidence of exhaustion.
+
 ## Verify
 
 The offline suite needs neither Hermes nor OpenCode, credentials, internet, nor live model access:

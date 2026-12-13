@@ -226,6 +226,31 @@ class StdioTests(unittest.TestCase):
             self.complete(self.use("rpc-error"))
         self.assertNotIn("TEST_SENSITIVE_TEXT", str(caught.exception))
 
+    def test_only_structured_free_limit_is_a_terminal_allowance_error(self):
+        for scenario in ("free-limit", "no-reset", "other-429", "internal", "wrong-status"):
+            with self.subTest(scenario=scenario):
+                with self.assertRaises(RuntimeError) as raised:
+                    self.complete(self.use(scenario))
+                error = raised.exception
+                self.assertNotIn("PRIVATE", str(error))
+                if scenario in ("free-limit", "no-reset"):
+                    self.assertEqual(getattr(error, "status_code", None), 429)
+                    self.assertIsInstance(error, acp.OpenCodeFreeLimitError)
+                    self.assertEqual(getattr(error, "retry_after_ms"), 275050 if scenario == "free-limit" else None)
+                    self.assertEqual("retry after 276s" in str(error), scenario == "free-limit")
+                    self.assertEqual(acp.classify_free_limit(error, status_code=429), {
+                        "reason": "billing", "retryable": False, "should_fallback": True})
+                else:
+                    self.assertIn("code -32603", str(error))
+                    self.assertIsNone(getattr(error, "status_code", None))
+
+    def test_free_limit_ignores_invalid_reset_and_unrelated_errors(self):
+        for value in (None, True, -1, 0, 1.5, "1000", 2**53):
+            error = acp.OpenCodeFreeLimitError(value)
+            self.assertIsNone(error.retry_after_ms)
+            self.assertNotIn("retry after", str(error))
+        self.assertIsNone(acp.classify_free_limit(RuntimeError("provider.free-limit"), status_code=429))
+
     def test_timeout_reaps_owned_process(self):
         item = self.use("slow")
         with self.assertRaises(TimeoutError):

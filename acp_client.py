@@ -47,6 +47,25 @@ CHILD_ENV_NAMES = frozenset({
 })
 
 
+class OpenCodeFreeLimitError(RuntimeError):
+    """An explicit free-allowance refusal, never raw JSON-RPC or provider text."""
+    status_code = 429
+
+    def __init__(self, retry_ms):
+        self.retry_after_ms = retry_ms if type(retry_ms) is int and 0 < retry_ms <= 2**53 - 1 else None
+        message = "OpenCode free usage limit reached (HTTP 429)"
+        if self.retry_after_ms is not None:
+            message += f"; retry after {(self.retry_after_ms + 999) // 1000}s"
+        super().__init__(message)
+
+
+def classify_free_limit(error, **kwargs):
+    # A retry hint describes the reset, not a reason to replay this turn now.
+    if isinstance(error, OpenCodeFreeLimitError):
+        return {"reason": "billing", "retryable": False, "should_fallback": True}
+    return None
+
+
 class Record(SimpleNamespace):
     """Structural OpenAI-compatible result with no SDK dependency."""
     def model_dump(self, *, exclude_none=False, **kwargs):
@@ -277,7 +296,12 @@ class OpenCodeFreeClient:
                 if message.get("id") != rid:
                     continue
                 if "error" in message:
-                    code = (message.get("error") or {}).get("code", "unknown")
+                    error = message["error"] if isinstance(message["error"], dict) else {}
+                    data = error.get("data")
+                    if (method == "session/prompt" and isinstance(data, dict)
+                            and data.get("errorName") == "provider.free-limit" and data.get("status") == 429):
+                        raise OpenCodeFreeLimitError(data.get("retryAfterMs"))
+                    code = error.get("code") if type(error.get("code")) is int else "unknown"
                     raise RuntimeError(f"OpenCode ACP {method} failed (code {code}); vendor error text was not logged")
                 return message.get("result") or {}
             raise TimeoutError(f"OpenCode ACP timed out during {method}")

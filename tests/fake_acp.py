@@ -52,6 +52,18 @@ for line in sys.stdin:
             time.sleep(30)
         if SCENARIO == "exit":
             sys.exit(3)
+        if SCENARIO in ("free-limit", "no-reset", "other-429", "internal", "wrong-status"):
+            data = {"errorName": "provider.free-limit", "status": 429, "extra": "PRIVATE_DETAIL"}
+            if SCENARIO == "free-limit":
+                data["retryAfterMs"] = 275050
+            if SCENARIO == "other-429":
+                data["errorName"] = "provider.rate-limit"
+            if SCENARIO == "wrong-status":
+                data["status"] = 500
+            send({"jsonrpc": "2.0", "id": rid, "error": {
+                "code": -32603, "message": "PRIVATE provider.free-limit 429",
+                "data": {} if SCENARIO == "internal" else data}})
+            continue
         if SCENARIO == "rpc-error":
             send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": "TEST_SENSITIVE_TEXT_MUST_NOT_BE_LOGGED"}})
             continue
