@@ -86,7 +86,7 @@ See [OpenCode's model/privacy notices](https://opencode.ai/v2/docs/console/model
 
 - Text and Hermes function tools only; image/audio attachments fail explicitly instead of being silently dropped.
 - ACP output is collected before it is returned. The OpenAI-shaped `stream=True` result is buffered, **not native token-by-token streaming**.
-- Token usage/cost is **unknown** (`usage=None`). Zero counters shown by a frontend are not measured zero usage or billing evidence.
+- When OpenCode supplies consistent `session/prompt` usage, prompt tokens include cache reads and writes, and completion tokens include thinking. The detail fields identify those subsets. Missing or malformed usage stays **unknown** (`usage=None`); frontend zeros are not billing evidence. The bridge does not estimate cost.
 - Full transcripts are forwarded for each call; there is no persistent ACP session or guaranteed prompt-cache reuse. This adds process and prompt overhead.
 - No reasoning-effort or temperature/output-limit controls are advertised. The CLI/model's own settings apply.
 - Tool calls use a text protocol, not native model function calling. Malformed, incomplete, unadvertised or conflicting calls fail rather than being executed.

@@ -62,6 +62,24 @@ class Record(SimpleNamespace):
         return dump(self)
 
 
+def completion_usage(result):
+    """OpenCode reports disjoint turn counts; Chat includes cache and reasoning in its totals."""
+    usage = result.get("usage") if isinstance(result, dict) else None
+    if not isinstance(usage, dict):
+        return None
+    counts = (usage.get("inputTokens"), usage.get("outputTokens"), usage.get("thoughtTokens", 0),
+              usage.get("cachedReadTokens", 0), usage.get("cachedWriteTokens", 0))
+    total = usage.get("totalTokens")
+    if not all(type(n) is int and 0 <= n <= 2**53 - 1 for n in counts):
+        return None
+    if type(total) is not int or total != sum(counts) or total > 2**53 - 1:
+        return None
+    inputs, outputs, thoughts, reads, writes = counts
+    return Record(prompt_tokens=inputs + reads + writes, completion_tokens=outputs + thoughts,
+                  total_tokens=total, prompt_tokens_details=Record(cached_tokens=reads, cache_write_tokens=writes),
+                  completion_tokens_details=Record(reasoning_tokens=thoughts))
+
+
 def child_environment():
     return {key: value for key, value in os.environ.items() if key in CHILD_ENV_NAMES}
 
@@ -348,27 +366,27 @@ class OpenCodeFreeClient:
                 if selected_value(result, option["id"]) != value:
                     raise RuntimeError(f"OpenCode did not confirm requested {option['id']}={value!r}; no prompt was sent")
             text, reasoning = [], []
-            request("session/prompt", {"sessionId": sid, "prompt": [{"type": "text", "text": prompt}]},
-                    text_parts=text, reasoning_parts=reasoning)
+            result = request("session/prompt", {"sessionId": sid, "prompt": [{"type": "text", "text": prompt}]},
+                             text_parts=text, reasoning_parts=reasoning)
             answer = "".join(text)
             if not answer.strip():
                 raise RuntimeError("OpenCode returned no assistant text; not treating this as success")
-            return answer, "".join(reasoning)
+            return answer, "".join(reasoning), completion_usage(result)
 
     def _create_chat_completion(self, *, model=None, messages=None, tools=None, tool_choice=None,
                                 timeout=None, stream=False, **kwargs):
         model = model or DEFAULT_MODEL
         prompt = render_prompt(messages, tools, tool_choice)
-        text, reasoning = self._run_prompt(prompt, model=model, timeout_seconds=effective_timeout(timeout))
+        text, reasoning, usage = self._run_prompt(prompt, model=model, timeout_seconds=effective_timeout(timeout))
         calls, content = parse_tool_calls(text, tools, tool_choice)
         message = Record(role="assistant", content=content, tool_calls=calls,
                          reasoning=reasoning or None, reasoning_content=reasoning or None, reasoning_details=None)
         result = Record(id="acp_" + uuid.uuid4().hex, object="chat.completion", created=int(time.time()), model=model,
-                        choices=[Record(index=0, message=message, finish_reason="tool_calls" if calls else "stop")], usage=None)
+                        choices=[Record(index=0, message=message, finish_reason="tool_calls" if calls else "stop")], usage=usage)
         if not stream:
             return result
         deltas = [Record(index=index, id=call.id, type="function", function=call.function) for index, call in enumerate(calls)]
         delta = Record(role="assistant", content=content or None, tool_calls=deltas or None,
                        reasoning_content=reasoning or None, reasoning=reasoning or None)
         return [Record(id=result.id, model=model, created=result.created, choices=[Record(index=0, delta=delta,
-                       finish_reason=result.choices[0].finish_reason)], usage=None)]
+                       finish_reason=result.choices[0].finish_reason)], usage=result.usage)]

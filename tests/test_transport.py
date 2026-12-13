@@ -194,6 +194,32 @@ class StdioTests(unittest.TestCase):
         self.assertEqual(result[0].choices[0].delta.content, "FAKE_ACP_OK")
         self.assertIsNone(result[0].usage)
 
+    def test_prompt_usage_includes_cache_and_thoughts_once(self):
+        for stream in (False, True):
+            with self.subTest(stream=stream):
+                result = self.complete(self.use("usage"), stream=stream)
+                usage = (result[0] if stream else result).usage
+                self.assertIsNotNone(usage)
+                self.assertEqual(usage.model_dump(), {
+                    "prompt_tokens": 19, "completion_tokens": 8, "total_tokens": 27,
+                    "prompt_tokens_details": {"cached_tokens": 7, "cache_write_tokens": 2},
+                    "completion_tokens_details": {"reasoning_tokens": 5},
+                })
+
+    def test_usage_requires_consistent_nonnegative_turn_counters(self):
+        base = {"inputTokens": 5, "outputTokens": 2, "totalTokens": 7}
+        self.assertEqual(acp.completion_usage({"usage": base}).total_tokens, 7)
+        for data in ([], None, {}, {"inputTokens": 5}, dict(base, inputTokens=5.0),
+                     dict(base, totalTokens=8), dict(base, thoughtTokens=-1, totalTokens=6),
+                     dict(base, cachedReadTokens="0"), dict(base, inputTokens=2**53, totalTokens=2**53 + 2)):
+            with self.subTest(data=data):
+                self.assertIsNone(acp.completion_usage({"usage": data}))
+
+    def test_malformed_usage_does_not_break_a_valid_answer(self):
+        result = self.complete(self.use("bad-usage"))
+        self.assertEqual(result.choices[0].message.content, "FAKE_ACP_OK")
+        self.assertIsNone(result.usage)
+
     def test_unconfirmed_model_never_sends_prompt(self):
         with self.assertRaisesRegex(RuntimeError, "did not confirm"):
             self.complete(self.use("unconfirmed-model"))
