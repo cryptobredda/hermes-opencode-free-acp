@@ -35,6 +35,29 @@ def config():
 for line in sys.stdin:
     request = json.loads(line)
     method, rid = request.get("method"), request.get("id")
+    if SCENARIO.startswith("invalid-pending-") and method == (
+            "session/set_config_option" if SCENARIO == "invalid-pending-early" else "session/prompt"):
+        update = {"sessionUpdate": "tool_call", "status": "pending", "toolCallId": "native-1", "title": "native"}
+        params = {"sessionId": "fake-session", "update": update}
+        event = {"jsonrpc": "2.0", "method": "session/update", "params": params}
+        if SCENARIO == "invalid-pending-missing-session":
+            del params["sessionId"]
+        elif SCENARIO == "invalid-pending-other-session":
+            params["sessionId"] = "other-session"
+        elif SCENARIO == "invalid-pending-numeric-session":
+            params["sessionId"] = 7
+        elif SCENARIO == "invalid-pending-missing-call":
+            del update["toolCallId"]
+        elif SCENARIO == "invalid-pending-blank-call":
+            update["toolCallId"] = "  "
+        elif SCENARIO == "invalid-pending-numeric-call":
+            update["toolCallId"] = 7
+        elif SCENARIO == "invalid-pending-request":
+            event["id"] = 42
+        elif SCENARIO == "invalid-pending-version":
+            del event["jsonrpc"]
+        send(event)
+        sys.exit(0)
     if method == "initialize":
         if SCENARIO == "invalid-json":
             print("not-json", flush=True)
@@ -55,6 +78,25 @@ for line in sys.stdin:
         if SCENARIO == "rpc-error":
             send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": "TEST_SENSITIVE_TEXT_MUST_NOT_BE_LOGGED"}})
             continue
+        if SCENARIO in ("pending-then-remote", "pending-repeat", "native-progress"):
+            prompt = request["params"]["prompt"][0]["text"]
+            assert values["model"] == MODEL and values["mode"] == "build"
+            assert "synthetic offline test" in prompt
+            assert "PRIVATE_NATIVE_INPUT" not in prompt and "DISCARD_ME" not in prompt
+            if "CORRECTION:" not in prompt or SCENARIO == "pending-repeat":
+                for kind in ("agent_message_chunk", "agent_thought_chunk"):
+                    send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                        "sessionId": "fake-session", "update": {"sessionUpdate": kind,
+                        "content": {"type": "text", "text": "DISCARD_ME"}}}})
+                progress = SCENARIO == "native-progress"
+                send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                    "sessionId": "fake-session", "update": {
+                    "sessionUpdate": "tool_call_update" if progress else "tool_call",
+                    "status": "in_progress" if progress else "pending",
+                    "toolCallId": "native-1", "title": "PRIVATE_NATIVE_INPUT"}}})
+                sys.exit(0)
+            assert "check_connection" in prompt
+            SCENARIO = "tool"
         if SCENARIO == "native-tool":
             send({"jsonrpc": "2.0", "method": "session/update", "params": {"update": {"sessionUpdate": "tool_call", "title": "native read"}}})
             continue

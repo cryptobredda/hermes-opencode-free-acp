@@ -209,6 +209,52 @@ class StdioTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "attempted a native tool"):
             self.complete(self.use("native-tool"))
 
+    def test_pending_native_discards_first_session_and_recovers_remote_call(self):
+        item = self.use("pending-then-remote")
+        with patch.object(item, "_session", wraps=item._session) as sessions:
+            choice = self.complete(item, tools=TOOLS).choices[0]
+        self.assertEqual(sessions.call_count, 2)
+        self.assertEqual(choice.finish_reason, "tool_calls")
+        self.assertEqual([call.function.name for call in choice.message.tool_calls], ["check_connection"])
+        self.assertFalse(choice.message.content)
+        self.assertFalse(choice.message.reasoning)
+        self.assertEqual(item._processes, set())
+
+    def test_pending_native_correction_is_bounded_and_shares_timeout(self):
+        item = self.use("pending-repeat")
+        with patch.object(item, "_session", wraps=item._session) as sessions:
+            with self.assertRaisesRegex(RuntimeError, "attempted a native tool"):
+                self.complete(item, tools=TOOLS)
+        self.assertEqual(sessions.call_count, 2)
+        self.assertLess(sessions.call_args_list[1].args[0], sessions.call_args_list[0].args[0])
+        self.assertEqual(item._processes, set())
+
+    def test_invalid_pending_native_never_resubmits_transcript(self):
+        for case in ("missing-session", "other-session", "numeric-session", "missing-call",
+                     "blank-call", "numeric-call", "request", "version", "early"):
+            with self.subTest(case=case):
+                item = self.use("invalid-pending-" + case)
+                with patch.object(item, "_session", wraps=item._session) as sessions:
+                    with self.assertRaisesRegex(RuntimeError, "attempted a native tool"):
+                        self.complete(item, tools=TOOLS)
+                self.assertEqual(sessions.call_count, 1)
+
+    def test_native_progress_or_forbidden_tools_never_retry(self):
+        for scenario, kwargs in [("native-progress", {"tools": TOOLS}), ("pending-repeat", {}),
+                                 ("pending-repeat", {"tools": TOOLS, "tool_choice": "none"})]:
+            with self.subTest(scenario=scenario, kwargs=kwargs):
+                item = self.use(scenario)
+                with patch.object(item, "_session", wraps=item._session) as sessions:
+                    with self.assertRaisesRegex(RuntimeError, "attempted a native tool"):
+                        self.complete(item, **kwargs)
+                self.assertEqual(sessions.call_count, 1)
+
+    def test_correction_keeps_the_named_tool_constraint(self):
+        tools = TOOLS + [{"type": "function", "function": {"name": "other_tool"}}]
+        with self.assertRaisesRegex(ValueError, "selected function"):
+            self.complete(self.use("pending-then-remote"), tools=tools,
+                          tool_choice={"type": "function", "function": {"name": "other_tool"}})
+
     def test_empty_response_is_not_success(self):
         with self.assertRaisesRegex(RuntimeError, "no assistant text"):
             self.complete(self.use("empty"))
